@@ -44,6 +44,8 @@ let config = {
     // create missing indices/aliases at app startup (lib/es-index-init.js).
     // Off in prod: replicas would race and each create an index, so prod
     // creates them in the init Job (bin/init-es.js) and startup only verifies.
+    // first index version when no aliases exist (<model>-<version>)
+    initialSchemaVersion: process.env.ES_INITIAL_SCHEMA_VERSION || '1.0.0',
     initOnStartup: process.env.ES_INIT_ON_STARTUP
       ? process.env.ES_INIT_ON_STARTUP === 'true'
       : env !== 'prod',

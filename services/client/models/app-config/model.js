@@ -173,7 +173,9 @@ class AppConfigModel {
    */
   async featuredImagePath(id, ext) {
     let uri = uriUtils.toUri(id);
-    let doc = await esClient.get({index: 'collection-read', id: uri}).catch(() => null);
+    // lazy: collection model requires this module
+    let index = require('../collection/model.js').readIndexAlias;
+    let doc = await esClient.get({index, id: uri}).catch(() => null);
     let root = (doc?._source?.['@graph'] || []).find(node => node['@id'] === uri) || {};
     if( !root.goldPath ) {
       throw this._badRequest('collection has no goldPath, reindex it: '+id);

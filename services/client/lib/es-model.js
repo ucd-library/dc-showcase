@@ -226,12 +226,48 @@ class EsDataModel {
     body.query.bool.filter[hasRoles].terms.roles = roles;
   }
 
+  /**
+   * @description Physical index name for a schema version.
+   * Versions are passed to argonath's es-schema jobs, not stored here.
+   *
+   * @param {String} version e.g. 1.2.0
+   *
+   * @returns {String} e.g. item-1.2.0
+   */
+  getIndexName(version) {
+    return `${this.modelName}-${version}`;
+  }
+
+  /**
+   * @description ES index template for every <model>-* index.
+   * argonath creates versioned indexes by name and ES applies these mappings.
+   *
+   * @returns {Object} putIndexTemplate request
+   */
+  getIndexTemplate() {
+    let { body } = this.getDefaultIndexConfig();
+    return {
+      name: this.modelName,
+      index_patterns: [`${this.modelName}-*`],
+      priority: 100,
+      template: { settings: body.settings, mappings: body.mappings },
+      _meta: { managed_by: 'dc-showcase' }
+    };
+  }
+
+  /**
+   * @description Index create request for the initial index.
+   * Subclasses extend the analysis settings.
+   *
+   * @param {Object} schema mappings; defaults to this.schema
+   *
+   * @returns {Object} {index, body: {settings, mappings}}
+   */
   getDefaultIndexConfig(schema) {
     if( !schema ) schema = this.schema;
-    let newIndexName = `${this.modelName}-${Date.now()}`;
 
     return {
-      index: newIndexName,
+      index: this.getIndexName(config.elasticsearch.initialSchemaVersion),
       body : {
         settings : {
           analysis : {

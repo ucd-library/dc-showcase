@@ -1,6 +1,7 @@
 const client = require('./es-client.js');
 const EsDataModel = require('./es-model.js');
 const { logger } = require('./logger.js');
+const config = require('../config.js');
 
 /**
  * @description determine whether an error from the ES client is the
@@ -64,6 +65,9 @@ async function ensureModelIndices(model) {
     }
 
     const indexConfig = model.getDefaultIndexConfig();
+    const version = config.elasticsearch.initialSchemaVersion;
+    // record the version, like argonath's es-schema jobs
+    indexConfig.body.mappings = {...indexConfig.body.mappings, _meta: {...indexConfig.body.mappings?._meta, version}};
 
     try {
       await client.indices.create(indexConfig);
@@ -96,6 +100,44 @@ async function ensureModelIndices(model) {
 
   await client.indices.putAlias({ index: targetIndices[0], name: missingAliasName });
   logger.warn(`[es-index-init] ${modelName}: repaired missing alias '${missingAliasName}' -> '${targetIndices[0]}'`);
+}
+
+/**
+ * @description Put each model's index template for <model>-* indexes.
+ * Templates are the schema argonath's es-schema jobs create indexes from.
+ * Re-running replaces them; existing indexes are unaffected.
+ *
+ * @param {Array<EsDataModel>} esModels
+ *
+ * @returns {Promise}
+ */
+async function ensureIndexTemplates(esModels) {
+  for( const model of esModels ) {
+    if( !model.schema ) continue;
+    await client.indices.putIndexTemplate(model.getIndexTemplate());
+    logger.info(`[es-index-init] ${model.modelName}: index template '${model.modelName}' updated for '${model.modelName}-*'`);
+  }
+}
+
+/**
+ * @description Warn about models whose index template is missing.
+ * Never changes anything.
+ *
+ * @param {Array<EsDataModel>} esModels
+ *
+ * @returns {Promise<Array<String>>} model names without a template
+ */
+async function checkIndexTemplates(esModels) {
+  const missing = [];
+  for( const model of esModels ) {
+    if( !model.schema ) continue;
+    const exists = await client.indices.existsIndexTemplate({ name: model.modelName });
+    if( !exists ) missing.push(model.modelName);
+  }
+  if( missing.length ) {
+    logger.warn(`[es-index-init] missing index template(s) ${missing.join(', ')}; run the dc-showcase init job (dcs-prod-init / bin/init-es.js)`);
+  }
+  return missing;
 }
 
 /**
@@ -137,7 +179,7 @@ async function verifyModelIndices(model) {
 
 /**
  * @description ensure every ES-backed model in the given registry has
- * working read/write aliases, creating or repairing indices as needed.
+ * an index template and working read/write aliases, creating or repairing as needed.
  * Intended to run once at app startup, before any route that queries ES
  * is mounted. Errors propagate to the caller - this app should fail to
  * start rather than serve traffic against a broken ES index/alias state.
@@ -150,6 +192,7 @@ async function ensureEsIndices(modelsRegistry = require('../models/index.js')) {
   const esModels = getEsModels(modelsRegistry);
   logger.info(`[es-index-init] checking aliases for ${esModels.length} model(s): ${esModels.map(m => m.modelName).join(', ')}`);
 
+  await ensureIndexTemplates(esModels);
   for( const model of esModels ) {
     await ensureModelIndices(model);
   }
@@ -175,6 +218,7 @@ async function verifyEsIndices(modelsRegistry = require('../models/index.js')) {
   for( const model of esModels ) {
     await verifyModelIndices(model);
   }
+  await checkIndexTemplates(esModels);
 }
 
 module.exports = ensureEsIndices;
@@ -182,3 +226,5 @@ module.exports.ensureEsIndices = ensureEsIndices;
 module.exports.verifyEsIndices = verifyEsIndices;
 module.exports.ensureModelIndices = ensureModelIndices;
 module.exports.verifyModelIndices = verifyModelIndices;
+module.exports.ensureIndexTemplates = ensureIndexTemplates;
+module.exports.checkIndexTemplates = checkIndexTemplates;
