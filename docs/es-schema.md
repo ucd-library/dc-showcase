@@ -29,6 +29,6 @@ Pick the version with semver in mind:
 - **minor:** a mapping or analyzer change that the copy covers.
 - **patch:** a settings-only change.
 
-The same steps run from a shell: `digtk showcase es-schema state | create-indexes -s 2.0.0 | set-alias write -s 2.0.0 | copy --wait | compare | set-alias read -s 2.0.0 | delete-indexes -s 1.0.0 --yes`.
+The same steps run from a shell: `digtk showcase es state | create-indexes -s 2.0.0 | set-alias write -s 2.0.0 | copy --wait | compare | set-alias read -s 2.0.0 | delete-indexes -s 1.0.0 --yes`.
 
 The sensors resume when the job succeeds; incoming Preservica changes wait in the CaskFS audit log and job queue until then. If it fails after switching the write aliases, they stay paused: re-execute it from failure, or point write back with `es_schema_update_write_index` (or `set-alias write -s <old version>`). Writer jobs launched by hand aren't paused, and running the shell steps above doesn't pause anything.
