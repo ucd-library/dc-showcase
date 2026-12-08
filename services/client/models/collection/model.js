@@ -3,6 +3,7 @@ const config = require('../../config.js');
 const { logger } = require('../../lib/logger.js');
 const schema = require('./schema.json');
 const appConfigModel = require('../app-config').model;
+const itemModel = require('../item/model.js');
 const uriUtils = require('../../lib/uri-utils.js');
 
 class CollectionsModel extends EsDataModel {
@@ -11,8 +12,8 @@ class CollectionsModel extends EsDataModel {
     super('collection');
 
     // we lookup item counts for a collection by querying the item index
-    this.itemAlias = 'item-write';
-    this.itemReadAlias = 'item-read';
+    this.itemAlias = itemModel.writeIndexAlias;
+    this.itemReadAlias = itemModel.readIndexAlias;
     this.collectionType = 'http://schema.org/Collection';
 
     this.schema = schema;
