@@ -1,6 +1,7 @@
 const client = require('./es-client.js');
 const EsDataModel = require('./es-model.js');
 const { logger } = require('./logger.js');
+const config = require('../config.js');
 
 /**
  * @description determine whether an error from the ES client is the
@@ -31,13 +32,21 @@ function getEsModels(modelsRegistry) {
 }
 
 /**
- * @description ensure a single model's `<name>-read` and `<name>-write`
- * aliases exist and point at a real index, creating or repairing as needed:
- * - both exist: no-op
- * - neither exists: create a new index via model.getDefaultIndexConfig()
- *   and point both aliases at it
- * - only one exists: add the missing alias to whatever index the existing
- *   alias already points at
+ * @description Parse a plain x.y.z schema version.
+ *
+ * @param {String} version e.g. 2.0.0
+ *
+ * @returns {Array<Number>|null} [major, minor, patch], or null if not x.y.z
+ */
+function parseVersion(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version || '');
+  return match ? match.slice(1).map(Number) : null;
+}
+
+/**
+ * @description Create the current schema's index and write alias when a model has none.
+ * An existing write alias is left alone; argonath's es_schema jobs move it.
+ * The index is <model>-<models/version.txt version>.
  *
  * @param {EsDataModel} model
  *
@@ -45,110 +54,56 @@ function getEsModels(modelsRegistry) {
  */
 async function ensureModelIndices(model) {
   const modelName = model.modelName;
-  const readAlias = model.readIndexAlias;
   const writeAlias = model.writeIndexAlias;
 
-  const [readExists, writeExists] = await Promise.all([
-    client.indices.existsAlias({ name: readAlias }),
-    client.indices.existsAlias({ name: writeAlias })
-  ]);
-
-  if( readExists && writeExists ) {
-    logger.info(`[es-index-init] ${modelName}: aliases already exist, skipping`);
+  if( await client.indices.existsAlias({ name: writeAlias }) ) {
+    logger.info(`[es-index-init] ${modelName}: write alias already exists, skipping`);
     return;
   }
 
-  if( !readExists && !writeExists ) {
-    if( !model.schema ) {
-      throw new Error(`[es-index-init] model '${modelName}' has no schema; cannot create default index`);
-    }
-
-    const indexConfig = model.getDefaultIndexConfig();
-
-    try {
-      await client.indices.create(indexConfig);
-    } catch(e) {
-      if( !isResourceAlreadyExists(e) ) throw e;
-      logger.warn(`[es-index-init] ${modelName}: index '${indexConfig.index}' already existed on create, continuing`);
-    }
-
-    await client.indices.updateAliases({
-      body: { actions: [
-        { add: { index: indexConfig.index, alias: readAlias } },
-        { add: { index: indexConfig.index, alias: writeAlias } }
-      ]}
-    });
-
-    logger.info(`[es-index-init] ${modelName}: created index '${indexConfig.index}', pointed '${readAlias}' + '${writeAlias}' at it`);
-    return;
+  if( !model.schema ) {
+    throw new Error(`[es-index-init] model '${modelName}' has no schema; cannot create default index`);
   }
 
-  // partial state - repair the missing alias onto the existing alias's index
-  const existingAliasName = readExists ? readAlias : writeAlias;
-  const missingAliasName = readExists ? writeAlias : readAlias;
-
-  const aliasInfo = await client.indices.getAlias({ name: existingAliasName });
-  const targetIndices = Object.keys(aliasInfo);
-
-  if( targetIndices.length !== 1 ) {
-    throw new Error(`[es-index-init] ${modelName}: alias '${existingAliasName}' points at multiple indices (${targetIndices.join(', ')}); refusing to add '${missingAliasName}' to all of them, fix the aliases by hand`);
+  const index = model.getIndexName(config.elasticsearch.currentSchemaVersion);
+  try {
+    await client.indices.create({ index, body: model.getIndexBody() });
+  } catch(e) {
+    if( !isResourceAlreadyExists(e) ) throw e;
+    logger.warn(`[es-index-init] ${modelName}: index '${index}' already existed on create, continuing`);
   }
 
-  await client.indices.putAlias({ index: targetIndices[0], name: missingAliasName });
-  logger.warn(`[es-index-init] ${modelName}: repaired missing alias '${missingAliasName}' -> '${targetIndices[0]}'`);
+  await client.indices.putAlias({ index, name: writeAlias });
+  logger.info(`[es-index-init] ${modelName}: created index '${index}', pointed '${writeAlias}' at it`);
 }
 
 /**
- * @description check that a single model's `<name>-read` and `<name>-write`
- * aliases exist and that the write alias resolves to exactly one index.
- * Never creates or changes anything; index creation belongs to the init Job
- * (bin/init-es.js), so app replicas can't race each other creating indices.
+ * @description Check the configured schema versions are x.y.z.
  *
- * @param {EsDataModel} model
- *
- * @returns {Promise}
+ * @returns {void}
  */
-async function verifyModelIndices(model) {
-  const modelName = model.modelName;
-  const readAlias = model.readIndexAlias;
-  const writeAlias = model.writeIndexAlias;
-  const fix = 'run the dc-showcase init job (dcs-prod-init / bin/init-es.js)';
-
-  const [readExists, writeExists] = await Promise.all([
-    client.indices.existsAlias({ name: readAlias }),
-    client.indices.existsAlias({ name: writeAlias })
-  ]);
-
-  const missing = [];
-  if( !readExists ) missing.push(readAlias);
-  if( !writeExists ) missing.push(writeAlias);
-  if( missing.length ) {
-    throw new Error(`[es-index-init] ${modelName}: missing alias(es) ${missing.join(', ')}; ${fix}`);
+function checkVersionConfig() {
+  const { schemaVersion, currentSchemaVersion } = config.elasticsearch;
+  if( !parseVersion(schemaVersion) ) {
+    throw new Error(`[es-index-init] ES_SCHEMA_VERSION '${schemaVersion}' must be x.y.z, e.g. 1.0.0`);
   }
-
-  const aliasInfo = await client.indices.getAlias({ name: writeAlias });
-  const targetIndices = Object.keys(aliasInfo);
-  if( targetIndices.length !== 1 ) {
-    throw new Error(`[es-index-init] ${modelName}: write alias '${writeAlias}' points at ${targetIndices.length} indices (${targetIndices.join(', ')}); ES rejects writes through it, remove the extra index/alias`);
+  if( !parseVersion(currentSchemaVersion) ) {
+    throw new Error(`[es-index-init] models/version.txt version '${currentSchemaVersion}' must be x.y.z, e.g. 1.0.0`);
   }
-
-  logger.info(`[es-index-init] ${modelName}: aliases ok -> '${targetIndices[0]}'`);
 }
 
 /**
- * @description ensure every ES-backed model in the given registry has
- * working read/write aliases, creating or repairing indices as needed.
- * Intended to run once at app startup, before any route that queries ES
- * is mounted. Errors propagate to the caller - this app should fail to
- * start rather than serve traffic against a broken ES index/alias state.
+ * @description Create the current schema's index and write alias for every ES-backed model without one.
+ * Runs at dev startup and in the init Job.
  *
  * @param {Object} modelsRegistry defaults to the app's real models/index.js registry
  *
  * @returns {Promise}
  */
 async function ensureEsIndices(modelsRegistry = require('../models/index.js')) {
+  checkVersionConfig();
   const esModels = getEsModels(modelsRegistry);
-  logger.info(`[es-index-init] checking aliases for ${esModels.length} model(s): ${esModels.map(m => m.modelName).join(', ')}`);
+  logger.info(`[es-index-init] checking write aliases for ${esModels.length} model(s): ${esModels.map(m => m.modelName).join(', ')}`);
 
   for( const model of esModels ) {
     await ensureModelIndices(model);
@@ -157,28 +112,6 @@ async function ensureEsIndices(modelsRegistry = require('../models/index.js')) {
   logger.info('[es-index-init] ES index/alias bootstrap complete');
 }
 
-/**
- * @description check, without changing anything, that every ES-backed model
- * in the given registry has a read alias and a write alias that resolves to
- * exactly one index. Used at app startup when elasticsearch.initOnStartup is
- * off (prod), so a missing or split alias fails the deploy instead of
- * surfacing later as write errors.
- *
- * @param {Object} modelsRegistry defaults to the app's real models/index.js registry
- *
- * @returns {Promise}
- */
-async function verifyEsIndices(modelsRegistry = require('../models/index.js')) {
-  const esModels = getEsModels(modelsRegistry);
-  logger.info(`[es-index-init] verifying aliases for ${esModels.length} model(s): ${esModels.map(m => m.modelName).join(', ')}`);
-
-  for( const model of esModels ) {
-    await verifyModelIndices(model);
-  }
-}
-
 module.exports = ensureEsIndices;
 module.exports.ensureEsIndices = ensureEsIndices;
-module.exports.verifyEsIndices = verifyEsIndices;
 module.exports.ensureModelIndices = ensureModelIndices;
-module.exports.verifyModelIndices = verifyModelIndices;

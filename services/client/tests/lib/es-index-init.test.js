@@ -1,77 +1,76 @@
 const assert = require('assert');
 const client = require('../../lib/es-client.js');
+const config = require('../../config.js');
 const EsDataModel = require('../../lib/es-model.js');
 const esIndexInit = require('../../lib/es-index-init.js');
 
 /**
- * @description build a fake ES alias state on the shared client: which
- * aliases exist and which indices each one resolves to.
+ * @description Fake the ES indexes and aliases on the shared client.
  *
- * @param {Object} aliases alias name -> array of index names
+ * @param {Object} state {indexes: [names], aliases: {alias: [indexes]}}
  *
- * @returns {Object} record of putAlias calls made against the fake
+ * @returns {Object} record of create/putAlias calls
  */
-function fakeAliases(aliases) {
-  let calls = {putAlias: []};
+function fakeEs(state) {
+  let calls = {create: [], putAlias: []};
+  let aliases = state.aliases || {};
+  client.indices.exists = async ({index}) => (state.indexes || []).includes(index);
   client.indices.existsAlias = async ({name}) => !!aliases[name];
   client.indices.getAlias = async ({name}) => {
     let info = {};
     for( let index of aliases[name] || [] ) info[index] = {aliases: {[name]: {}}};
     return info;
   };
+  client.indices.create = async (req) => calls.create.push(req);
   client.indices.putAlias = async (req) => calls.putAlias.push(req);
   return calls;
 }
 
 describe('lib/es-index-init.js', () => {
-  let original, registry;
+  let original, originalVersions, registry, model;
 
   beforeEach(() => {
-    original = {
-      existsAlias: client.indices.existsAlias,
-      getAlias: client.indices.getAlias,
-      putAlias: client.indices.putAlias
+    original = {...client.indices};
+    originalVersions = {
+      schemaVersion: config.elasticsearch.schemaVersion,
+      currentSchemaVersion: config.elasticsearch.currentSchemaVersion
     };
-    registry = {collection: {model: new EsDataModel('collection')}};
+    config.elasticsearch.schemaVersion = '1.0.0';
+    config.elasticsearch.currentSchemaVersion = '1.0.0';
+    model = new EsDataModel('collection');
+    model.schema = {properties: {name: {type: 'keyword'}}};
+    registry = {collection: {model}};
   });
 
   afterEach(() => {
-    client.indices.existsAlias = original.existsAlias;
-    client.indices.getAlias = original.getAlias;
-    client.indices.putAlias = original.putAlias;
+    Object.assign(client.indices, original);
+    Object.assign(config.elasticsearch, originalVersions);
   });
 
-  describe('verifyEsIndices', () => {
-    it('passes when both aliases resolve to one index', async () => {
-      fakeAliases({'collection-read': ['collection-1'], 'collection-write': ['collection-1']});
-      await esIndexInit.verifyEsIndices(registry);
+  describe('ensureEsIndices', () => {
+    it('creates the current version index and write alias', async () => {
+      config.elasticsearch.currentSchemaVersion = '1.2.0';
+      let calls = fakeEs({});
+
+      await esIndexInit.ensureEsIndices(registry);
+
+      assert.equal(calls.create[0].index, 'collection-1.2.0');
+      assert.equal(calls.create[0].body.mappings._meta.version, '1.2.0');
+      assert.ok(calls.create[0].body.settings.analysis);
+      assert.deepEqual(calls.putAlias, [{index: 'collection-1.2.0', name: 'collection-write'}]);
     });
 
-    it('throws when an alias is missing', async () => {
-      fakeAliases({'collection-read': ['collection-1']});
-      await assert.rejects(esIndexInit.verifyEsIndices(registry), /missing alias\(es\) collection-write.*init job/);
-    });
-
-    it('throws when the write alias resolves to more than one index', async () => {
-      fakeAliases({
-        'collection-read': ['collection-1', 'collection-2'],
-        'collection-write': ['collection-1', 'collection-2']
-      });
-      await assert.rejects(esIndexInit.verifyEsIndices(registry), /points at 2 indices/);
-    });
-  });
-
-  describe('ensureModelIndices (partial state)', () => {
-    it('adds the missing alias to the single existing index', async () => {
-      let calls = fakeAliases({'collection-read': ['collection-1']});
-      await esIndexInit.ensureModelIndices(registry.collection.model);
-      assert.deepEqual(calls.putAlias, [{index: 'collection-1', name: 'collection-write'}]);
-    });
-
-    it('refuses to add the missing alias to multiple indices', async () => {
-      let calls = fakeAliases({'collection-read': ['collection-1', 'collection-2']});
-      await assert.rejects(esIndexInit.ensureModelIndices(registry.collection.model), /multiple indices/);
+    it('leaves an existing write alias alone', async () => {
+      let calls = fakeEs({indexes: ['collection-1.0.0'], aliases: {'collection-write': ['collection-1.0.0']}});
+      await esIndexInit.ensureEsIndices(registry);
+      assert.equal(calls.create.length, 0);
       assert.equal(calls.putAlias.length, 0);
+    });
+
+    it('rejects a bad ES_SCHEMA_VERSION', async () => {
+      config.elasticsearch.schemaVersion = 'latest';
+      fakeEs({});
+      await assert.rejects(esIndexInit.ensureEsIndices(registry), /must be x.y.z/);
     });
   });
 });

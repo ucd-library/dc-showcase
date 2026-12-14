@@ -17,7 +17,7 @@ class PageSearch extends EsDataModel {
    * @returns {Promise} resolves to search result
    */
   async search(searchDocument, index) {
-    if (!index) index = this.readIndexAlias;
+    if (!index) index = this.readIndex;
 
     let id = uriUtils.toUri(searchDocument.id);
     let query = {
@@ -170,7 +170,7 @@ class PageSearch extends EsDataModel {
   }
 
   async get(id, opts={}, index) {
-    if (!index) index = this.readIndexAlias;
+    if (!index) index = this.readIndex;
     id = uriUtils.toUri(id.replace(/\/fcr:metadata$/, ''));
 
     let result = await this.esSearch({

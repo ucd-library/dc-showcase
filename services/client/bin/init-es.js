@@ -3,11 +3,9 @@ const { ensureEsIndices } = require('../lib/es-index-init.js');
 const { logger } = require('../lib/logger.js');
 
 /**
- * @description Create this app's ES indices and their <model>-read /
- * <model>-write aliases for every ES-backed model, if they don't exist.
- * Run once from the init Job (see bin/prod-init.sh) rather than at app
- * startup, so multiple app replicas can't each create an index. Existing
- * aliases are left alone, so this is safe to rerun.
+ * @description Create <model>-<version> and its <model>-write alias for every ES model without one, then verify.
+ * Runs from the init Job (bin/prod-init.sh), not app startup, so replicas can't race.
+ * Existing write aliases are left alone, so this is safe to rerun.
  *
  * @param {Object} opts
  * @param {Object} [opts.modelsRegistry] models registry, defaults to models/index.js
