@@ -45,13 +45,11 @@ let config = {
     log: process.env.ES_LOG_LEVEL || 'error',
     // create missing indices/aliases at app startup (lib/es-index-init.js).
     // Off in prod: replicas would race and each create an index, so prod
-    // creates them in the init Job (bin/init-es.js) and startup only verifies.
+    // creates them in the init Job (bin/init-es.js).
     // version models/*/schema.json describe (models/version.txt)
     currentSchemaVersion,
     // version the site reads: <model>-<version>
     schemaVersion: process.env.ES_SCHEMA_VERSION || currentSchemaVersion,
-    // stale docs allowed at startup (lib/es-index-init.js)
-    maxStaleDocs: parseInt(process.env.ES_MAX_STALE_DOCS || '0'),
     initOnStartup: process.env.ES_INIT_ON_STARTUP
       ? process.env.ES_INIT_ON_STARTUP === 'true'
       : env !== 'prod',
