@@ -13,7 +13,6 @@ class CollectionsModel extends EsDataModel {
 
     // we lookup item counts for a collection by querying the item index
     this.itemAlias = itemModel.writeIndexAlias;
-    this.itemReadAlias = itemModel.readIndexAlias;
     this.collectionType = 'http://schema.org/Collection';
 
     this.schema = schema;

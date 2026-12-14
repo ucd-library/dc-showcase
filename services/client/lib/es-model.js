@@ -24,8 +24,16 @@ class EsDataModel {
     this.utils = utils;
     this.client = es;
 
-    this.readIndexAlias = modelName+'-read';
     this.writeIndexAlias = modelName+'-write';
+  }
+
+  /**
+   * @description Index the site reads: <model>-<ES_SCHEMA_VERSION>.
+   *
+   * @returns {String} e.g. item-1.0.0
+   */
+  get readIndex() {
+    return this.getIndexName(config.elasticsearch.schemaVersion);
   }
 
   /**
@@ -38,7 +46,7 @@ class EsDataModel {
    * @returns {Promise} resolves to search result
    */
   async search(searchDocument, options={debug:false}, index) {
-    if( !index ) index = this.readIndexAlias;
+    if( !index ) index = this.readIndex;
 
     if( !searchDocument.sort ) {
       searchDocument.sort = [
@@ -159,7 +167,7 @@ class EsDataModel {
    * @returns {Promise} resolves to elasticsearch result
    */
   esSearch(body={}, options={}, index) {
-    if( !index ) index = this.readIndexAlias;
+    if( !index ) index = this.readIndex;
 
     options.index = index;
     options.body = body;
@@ -194,7 +202,7 @@ class EsDataModel {
   }
 
   async count(index) {
-    if( !index ) index = this.readIndexAlias;
+    if( !index ) index = this.readIndex;
     return (await this.client.count({index})).count;
   }
 
@@ -228,7 +236,6 @@ class EsDataModel {
 
   /**
    * @description Physical index name for a schema version.
-   * Versions are passed to argonath's es-schema jobs, not stored here.
    *
    * @param {String} version e.g. 1.2.0
    *
@@ -239,24 +246,20 @@ class EsDataModel {
   }
 
   /**
-   * @description ES index template for every <model>-* index.
-   * argonath creates versioned indexes by name and ES applies these mappings.
+   * @description Index settings and mappings for the current schema (models/version.txt).
+   * This is the file bin/init-cask.js copies to CaskFS for argonath to create indexes from.
    *
-   * @returns {Object} putIndexTemplate request
+   * @returns {Object} {settings, mappings}, mappings._meta.version set
    */
-  getIndexTemplate() {
+  getIndexBody() {
     let { body } = this.getDefaultIndexConfig();
-    return {
-      name: this.modelName,
-      index_patterns: [`${this.modelName}-*`],
-      priority: 100,
-      template: { settings: body.settings, mappings: body.mappings },
-      _meta: { managed_by: 'dc-showcase' }
-    };
+    let version = config.elasticsearch.currentSchemaVersion;
+    body.mappings = {...body.mappings, _meta: {...body.mappings?._meta, version}};
+    return body;
   }
 
   /**
-   * @description Index create request for the initial index.
+   * @description Index create request for the current schema version.
    * Subclasses extend the analysis settings.
    *
    * @param {Object} schema mappings; defaults to this.schema
@@ -267,7 +270,7 @@ class EsDataModel {
     if( !schema ) schema = this.schema;
 
     return {
-      index: this.getIndexName(config.elasticsearch.initialSchemaVersion),
+      index: this.getIndexName(config.elasticsearch.currentSchemaVersion),
       body : {
         settings : {
           analysis : {

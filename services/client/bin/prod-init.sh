@@ -29,11 +29,12 @@ echo "Applying init sql"
 node bin/init-db.js
 
 # copy the gold seed files (hero banner, browse by images) into the app's
-# gold project. Existing files are kept. Safe to re-run.
+# gold project, and this code's ES index configs into
+# elasticsearch/<models/version.txt>/ for argonath. Safe to re-run.
 echo "Seeding cask gold files: $CASK_GOLD_BASE_PATH"
 node bin/init-cask.js
 
-# create the ES indices and <model>-read/-write aliases. Done here, not at
+# create the ES indices and <model>-write aliases. Done here, not at
 # app startup, so dcs-client replicas can't race and each create an index.
 # Existing aliases are kept. Safe to re-run.
 echo "Initializing elasticsearch indices: $ES_HOST:$ES_PORT"
