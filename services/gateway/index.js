@@ -19,10 +19,32 @@ const IIIF_TIF_PATH = '/images/tiled.tif';
 const READ_METHODS = ['GET', 'HEAD'];
 
 /**
+ * @function isAllowedCaskPath
+ * @description Check a cask path is under an allowed prefix (config.caskfs.allowedPathPrefixes).
+ * The path is decoded first, and any '.' or '..' segment is rejected.
+ *
+ * @param {String} caskPath caskfs-absolute path, possibly percent-encoded
+ *
+ * @returns {Boolean}
+ */
+function isAllowedCaskPath(caskPath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(caskPath);
+  } catch(e) {
+    return false;
+  }
+  if( decoded.split('/').some(seg => seg === '.' || seg === '..') ) return false;
+  return config.caskfs.allowedPathPrefixes.some(prefix => {
+    prefix = prefix.replace(/\/+$/, '');
+    return decoded === prefix || decoded.startsWith(prefix + '/');
+  });
+}
+
+/**
  * @function rejectWrite
  * @description Send a 405 for any non-read request to a proxied file path.
- * These proxies present the gateway's trusted CaskFS identity, so writes must
- * go through the client app's protected api instead.
+ * Writes must go through the client app's protected api instead.
  *
  * @param {Object} req express request
  * @param {Object} res express response
@@ -65,9 +87,10 @@ app.use(async (req, res, next) => {
 
   // /cask/api/fs, /cask/file, or bare /cask
   let caskPath = req.path.replace(/^\/cask(\/api\/fs|\/file)?/, '');
+  if( !isAllowedCaskPath(caskPath) ) return res.status(404).send('Not found');
   req.url = '/api/fs' + caskPath;
   logger.debug(`Rewriting ${req.path} -> ${req.url} to ${config.caskfs.url} for CaskFS request`);
-  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.authHeaders() });
+  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.userHeaders(req) });
 });
 
 app.use(async (req, res, next) => {
@@ -81,14 +104,19 @@ app.use(async (req, res, next) => {
   let sep = iiifPath.indexOf('/-/');
   let caskPath = sep === -1 ? iiifPath : iiifPath.slice(0, sep);
   let iiifQuery = sep === -1 ? '' : iiifPath.slice(sep + 2);
+  if( !isAllowedCaskPath(caskPath) ) return res.status(404).send('Not found');
+
   let metadata;
   try {
-    metadata = await caskClient.getFileMetadata(caskPath);
+    metadata = await caskClient.getFileMetadata(caskPath, { headers: caskClient.userHeaders(req) });
   } catch (err) {
+    // pass cask's denied/missing status through
+    if( [401, 403, 404].includes(err.status) ) {
+      return res.status(err.status).send('Cask file not available for IIIF request');
+    }
     logger.error(`Error fetching metadata for ${caskPath}: ${err.message}`);
     return res.status(500).send('Error finding cask file for IIIF request');
   }
-  console.log('metadata', metadata);
   let casPath = caskClient.casRelativePath(metadata.hash_value);
 
   req.url = '/'+[config.iiif.basePath, casPath, iiifQuery]
@@ -113,7 +141,7 @@ app.use(async (req, res, next) => {
 
   req.url = '/api/fs' + itemPath + subPath;
   logger.debug(`Rewriting ${req.path} -> ${req.url} to ${config.caskfs.url} for GCS request`);
-  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.authHeaders() });
+  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.userHeaders(req) });
 });
 
 
@@ -131,7 +159,7 @@ app.use(async (req, res, next) => {
 
   req.url = '/api/fs' + caskPath;
   logger.debug(`Rewriting ${req.path} -> ${req.url} to ${config.caskfs.url} for fcrepo request`);
-  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.authHeaders() });
+  proxy.web(req, res, { target: config.caskfs.url, headers: caskClient.userHeaders(req) });
 });
 
 

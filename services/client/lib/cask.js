@@ -49,6 +49,18 @@ class CaskClient {
   }
 
   /**
+   * @method adminHeaders
+   * @description Header for ACL changes, as config.cask.adminUser.
+   * Falls back to config.cask.user when no admin user is set.
+   *
+   * @returns {Object}
+   */
+  adminHeaders() {
+    let username = config.cask.adminUser || config.cask.user;
+    return { [config.cask.authHeader]: JSON.stringify({ username }) };
+  }
+
+  /**
    * @method find
    * @description Query CaskFS's RDF graph for files matching the given
    * criteria (see CaskFS's `GET /api/find`).
@@ -158,6 +170,78 @@ class CaskClient {
    */
   fileUrl(filePath) {
     return `${this.baseUrl}/api/fs${filePath}`;
+  }
+
+  /**
+   * @method setDirectoryPublic
+   * @description Set or clear a directory's public-read flag (`PUT /api/acl/directory/{path}/public`).
+   * Sent as the admin user, see adminHeaders().
+   *
+   * @param {String} dirPath CaskFS-absolute directory path
+   * @param {Object} opts
+   * @param {Boolean} [opts.isPublic] public flag, default true
+   *
+   * @returns {Promise<Object>} CaskFS's response body
+   */
+  async setDirectoryPublic(dirPath, opts={}) {
+    let isPublic = opts.isPublic !== false;
+    let resp = await fetch(`${this.baseUrl}/api/acl/directory${dirPath}/public`, {
+      method: 'PUT',
+      headers: { ...this.adminHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ public: isPublic })
+    });
+    if( !resp.ok ) {
+      throw new Error(`CaskFS set public failed for ${dirPath} (${resp.status}): ${await resp.text()}`);
+    }
+    return resp.json();
+  }
+
+  /**
+   * @method setDirectoryPermission
+   * @description Grant a principal a permission on a directory (`POST /api/acl/directory/{path}/permissions`).
+   * Sent as the admin user, see adminHeaders().
+   *
+   * @param {String} dirPath CaskFS-absolute directory path
+   * @param {Object} opts
+   * @param {String} opts.principal role or user name
+   * @param {String} [opts.principalType] 'role' or 'user', default 'role'
+   * @param {String} opts.permission 'read', 'write' or 'admin'
+   *
+   * @returns {Promise<Object>} CaskFS's response body
+   */
+  async setDirectoryPermission(dirPath, opts={}) {
+    let body = {
+      principal: opts.principal,
+      principalType: opts.principalType || 'role',
+      permission: opts.permission
+    };
+    let resp = await fetch(`${this.baseUrl}/api/acl/directory${dirPath}/permissions`, {
+      method: 'POST',
+      headers: { ...this.adminHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if( !resp.ok ) {
+      throw new Error(`CaskFS set permission failed for ${dirPath} (${resp.status}): ${await resp.text()}`);
+    }
+    return resp.json();
+  }
+
+  /**
+   * @method directoryExists
+   * @description Check whether a CaskFS directory exists (`GET /api/dir/{path}`).
+   * Sent as the admin user, so ACLs don't hide it.
+   *
+   * @param {String} dirPath CaskFS-absolute directory path
+   *
+   * @returns {Promise<Boolean>}
+   */
+  async directoryExists(dirPath) {
+    let resp = await fetch(`${this.baseUrl}/api/dir${dirPath}?limit=1`, { headers: this.adminHeaders() });
+    if( resp.status === 404 ) return false;
+    if( !resp.ok ) {
+      throw new Error(`CaskFS directory check failed for ${dirPath} (${resp.status}): ${await resp.text()}`);
+    }
+    return true;
   }
 
   /**

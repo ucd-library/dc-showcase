@@ -4,6 +4,7 @@ const itemModel = require('../item/model.js');
 const keycloak = require('../../lib/keycloak.js');
 const cask = require('../../lib/cask.js');
 const collectionRoles = require('../../lib/collection-roles.js');
+const collectionCaskAcl = require('../../lib/collection-cask-acl.js');
 const config = require('../../config.js');
 const { logger } = require('../../lib/logger.js');
 
@@ -67,6 +68,10 @@ router.put(/^\/collection\/.+/, protect, async (req, res) => {
       let result = await collectionRoles.set(id, saved.visibility);
       logger.info(`${id}: visibility ${previous} -> ${saved.visibility}`, result);
     }
+    // always sync cask, so a failed sync can be retried
+    if( visibility !== undefined ) {
+      await collectionCaskAcl.set(id, saved.visibility);
+    }
     res.json(saved);
   } catch(e) {
     sendError(res, e);
@@ -128,7 +133,10 @@ router.post(/^\/collection\/.+\/featured-image$/, protect, async (req, res) => {
     let id = idFromPath(req, '/featured-image');
     let caskPath = await model.featuredImagePath(id, ext);
     await cask.write(caskPath, req, {mimeType});
-    res.json(await model.setFeaturedImage(id, caskPath, {user: editor(req)}));
+    let saved = await model.setFeaturedImage(id, caskPath, {user: editor(req)});
+    // first upload creates the edits folder
+    await collectionCaskAcl.set(id, saved.visibility);
+    res.json(saved);
   } catch(e) {
     sendError(res, e);
   }

@@ -1,8 +1,8 @@
 const pg = require('../../lib/pg.js');
-const esClient = require('../../lib/es-client.js');
 const config = require('../../config.js');
 const uriUtils = require('../../lib/uri-utils.js');
 const cask = require('../../lib/cask.js');
+const collectionCaskAcl = require('../../lib/collection-cask-acl.js');
 const { logger } = require('../../lib/logger.js');
 
 const VISIBILITY = ['public', 'private'];
@@ -13,7 +13,6 @@ const JSON_CACHE_MS = 5 * 60 * 1000;
 // gold project folders and files
 const STATIC_ASSETS_DIR = 'static-assets';
 const FEATURED_EDITS_FILE = 'edits/featured-collections.json';
-const COLLECTION_EDITS_DIR = 'edits/collections';
 
 /**
  * @class AppConfigModel
@@ -163,8 +162,8 @@ class AppConfigModel {
 
   /**
    * @method featuredImagePath
-   * @description The CaskFS path a collection's featured image is written to, under edits/collections.
-   * The collection name is the last segment of the goldPath argonath indexes on the collection document.
+   * @description The CaskFS path a collection's featured image is written to, in its edits folder.
+   * See lib/collection-cask-acl.js dirs().
    *
    * @param {String} id collection path or URI
    * @param {String} ext file extension, e.g. '.jpg'
@@ -172,16 +171,11 @@ class AppConfigModel {
    * @returns {Promise<String>} e.g. /gold/digital-dev/edits/collections/haeger/featured-image.jpg
    */
   async featuredImagePath(id, ext) {
-    let uri = uriUtils.toUri(id);
-    // lazy: collection model requires this module
-    let index = require('../collection/model.js').readIndex;
-    let doc = await esClient.get({index, id: uri}).catch(() => null);
-    let root = (doc?._source?.['@graph'] || []).find(node => node['@id'] === uri) || {};
-    if( !root.goldPath ) {
+    let dirs = await collectionCaskAcl.dirs(id);
+    if( !dirs ) {
       throw this._badRequest('collection has no goldPath, reindex it: '+id);
     }
-    let name = root.goldPath.replace(/\/+$/, '').split('/').pop();
-    return this.goldPath(`${COLLECTION_EDITS_DIR}/${name}/featured-image${ext}`);
+    return `${dirs.edits}/featured-image${ext}`;
   }
 
   /**

@@ -8,6 +8,9 @@ const { logger } = require('../lib/logger.js');
 
 const INIT_DIR = path.join(__dirname, '..', 'init', 'caskfs');
 
+// gold dirs public by default
+const PUBLIC_DIRS = ['static-assets', 'elasticsearch'];
+
 const MIME_TYPES = {
   '.json': 'application/json',
   '.jpg': 'image/jpeg',
@@ -106,11 +109,31 @@ async function initEsSchemas(opts={}) {
   return result;
 }
 
+/**
+ * @description Mark this app's default public gold directories public.
+ * Every other gold directory stays private until its visibility is set.
+ *
+ * @param {Object} opts
+ * @param {String} [opts.goldBasePath] gold project path, defaults to config.cask.goldBasePath
+ *
+ * @returns {Promise<Array>} directories marked public
+ */
+async function initPublicDirs(opts={}) {
+  let goldBasePath = opts.goldBasePath || config.cask.goldBasePath;
+  let dirs = PUBLIC_DIRS.map(dir => `${goldBasePath}/${dir}`);
+  for( let dir of dirs ) {
+    await cask.setDirectoryPublic(dir);
+  }
+  return dirs;
+}
+
 if( require.main === module ) {
   initCask()
     .then(r => logger.info(`Added ${r.added.length} file(s), skipped ${r.skipped.length} existing`))
     .then(() => initEsSchemas())
     .then(r => logger.info(`ES schema ${r.version}: added ${r.added.length} file(s), skipped ${r.skipped.length} unchanged`))
+    .then(() => initPublicDirs())
+    .then(dirs => logger.info(`Public cask dirs: ${dirs.join(', ')}`))
     .catch(e => {
       logger.error('Error seeding CaskFS gold files', e);
       process.exitCode = 1;
@@ -119,3 +142,4 @@ if( require.main === module ) {
 
 module.exports = initCask;
 module.exports.initEsSchemas = initEsSchemas;
+module.exports.initPublicDirs = initPublicDirs;

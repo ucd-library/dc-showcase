@@ -17,6 +17,68 @@ describe('lib/cask.js', () => {
     assert.deepEqual(cask.headers(), { [config.cask.authHeader]: JSON.stringify({ username: config.cask.user }) });
   });
 
+  it('setDirectoryPublic() sends the admin identity', async () => {
+    let original = config.cask.adminUser;
+    config.cask.adminUser = 'cask-admin';
+    let req;
+    global.fetch = async (url, opts) => {
+      req = { url, opts };
+      return { ok: true, json: async () => ({}) };
+    };
+
+    try {
+      await cask.setDirectoryPublic('/gold/x', { isPublic: false });
+    } finally {
+      config.cask.adminUser = original;
+    }
+
+    assert.equal(req.url, `${config.cask.url}${config.cask.pathPrefix}/api/acl/directory/gold/x/public`);
+    assert.equal(req.opts.method, 'PUT');
+    assert.equal(req.opts.headers[config.cask.authHeader], JSON.stringify({ username: 'cask-admin' }));
+    assert.deepEqual(JSON.parse(req.opts.body), { public: false });
+  });
+
+  it('setDirectoryPermission() posts the grant as the admin', async () => {
+    let req;
+    global.fetch = async (url, opts) => {
+      req = { url, opts };
+      return { ok: true, json: async () => ({}) };
+    };
+
+    await cask.setDirectoryPermission('/gold/x', { principal: 'svc', principalType: 'user', permission: 'write' });
+
+    assert.equal(req.url, `${config.cask.url}${config.cask.pathPrefix}/api/acl/directory/gold/x/permissions`);
+    assert.equal(req.opts.method, 'POST');
+    assert.deepEqual(req.opts.headers[config.cask.authHeader], cask.adminHeaders()[config.cask.authHeader]);
+    assert.deepEqual(JSON.parse(req.opts.body), { principal: 'svc', principalType: 'user', permission: 'write' });
+  });
+
+  it('directoryExists() is true on 200, false on 404', async () => {
+    let calledUrl;
+    global.fetch = async (url) => {
+      calledUrl = url;
+      return { ok: true, status: 200 };
+    };
+    assert.equal(await cask.directoryExists('/gold/x'), true);
+    assert.equal(calledUrl, `${config.cask.url}${config.cask.pathPrefix}/api/dir/gold/x?limit=1`);
+
+    global.fetch = async () => ({ ok: false, status: 404 });
+    assert.equal(await cask.directoryExists('/gold/x'), false);
+
+    global.fetch = async () => ({ ok: false, status: 500, text: async () => 'boom' });
+    await assert.rejects(() => cask.directoryExists('/gold/x'));
+  });
+
+  it('adminHeaders() falls back to the regular user', () => {
+    let original = config.cask.adminUser;
+    config.cask.adminUser = '';
+    try {
+      assert.deepEqual(cask.adminHeaders(), cask.headers());
+    } finally {
+      config.cask.adminUser = original;
+    }
+  });
+
   it('find() calls /api/find with the given subject/limit', async () => {
     let calledUrl;
     global.fetch = async (url) => {
