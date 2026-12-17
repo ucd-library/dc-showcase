@@ -64,6 +64,16 @@ describe('lib/collection-cask-acl.js', () => {
     assert.deepEqual(result, {public: true, paths: [GOLD, EDITS]});
   });
 
+  it('grants write on edits before setting public', async () => {
+    let calls = [];
+    cask.setDirectoryPublic = async (path) => calls.push('public:'+path);
+    cask.setDirectoryPermission = async (path) => calls.push('grant:'+path);
+    await collectionCaskAcl.set(COLLECTION, 'public');
+
+    // cask resets public when granting
+    assert.deepEqual(calls, ['public:'+GOLD, 'grant:'+EDITS, 'public:'+EDITS]);
+  });
+
   it('clears the public flag for private', async () => {
     await collectionCaskAcl.set(COLLECTION, 'private');
     assert.deepEqual(publics.map(p => p.opts.isPublic), [false, false]);

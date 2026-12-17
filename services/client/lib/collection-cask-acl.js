@@ -63,7 +63,7 @@ class CollectionCaskAcl {
    * @method set
    * @description Set or clear the public flag on a collection's gold folders, skipping missing ones.
    * The edits folder also gets a write grant for config.cask.user, since its own ACL
-   * replaces the inherited gold grant.
+   * replaces the inherited gold grant. The grant goes first, as cask resets the public flag on grants.
    *
    * @param {String} id collection path or URI
    * @param {String} visibility 'public' or 'private'
@@ -78,15 +78,15 @@ class CollectionCaskAcl {
 
     for( let path of [dirs.collection, dirs.edits] ) {
       if( !(await cask.directoryExists(path)) ) continue;
+
+      // grant before public, grants reset it
+      if( path === dirs.edits && config.cask.user ) {
+        await cask.setDirectoryPermission(path, {
+          principal: config.cask.user, principalType: 'user', permission: 'write'
+        });
+      }
       await cask.setDirectoryPublic(path, {isPublic});
       paths.push(path);
-    }
-
-    // keep featured image uploads working
-    if( paths.includes(dirs.edits) && config.cask.user ) {
-      await cask.setDirectoryPermission(dirs.edits, {
-        principal: config.cask.user, principalType: 'user', permission: 'write'
-      });
     }
     return {public: isPublic, paths};
   }
