@@ -3,40 +3,44 @@ import config from './config.js';
 
 /**
  * @class CaskClient
- * @description Thin wrapper around the caskfs HTTP API this adapter needs
- * (see caskfs repo docs/fs-rest-api.md and docs/ld-rest-api.md). Mirrors the
- * request shapes argonath's own Python client (exec/digtk/lib/fs/cask.py)
- * already uses, so ark resolution behaves the same way here as it does inside
- * argonath's ingest/derivative pipeline.
+ * @description Thin wrapper around the caskfs HTTP API the gateway needs.
+ * Requests carry the logged-in user's identity, or none, so cask's ACL decides access.
  */
 class CaskClient {
 
   /**
-   * @method authHeaders
-   * @description Builds the header caskfs's header-auth middleware expects
-   * when CASKFS_HEADER_AUTH_ENABLED=true (CASKFS_HEADER_AUTH_HEADER, set to
-   * x-anduin-user in argonath-deployment's compose) - mirrors
-   * digtk.lib.fs.cask.CaskBackend's trusted-user convention on the Python
-   * side. Returns {} (anonymous) if CASKFS_USER isn't set.
+   * @method userHeaders
+   * @description Build cask's identity header for the request's logged-in user.
+   * Anonymous requests, or users missing the username claim, get no header.
    *
-   * @returns {Object}
+   * @param {Object} req express request
+   *
+   * @returns {Object} headers to send to cask
    */
-  authHeaders() {
-    if( !config.caskfs.user ) return {};
-    return { 'x-anduin-user': JSON.stringify({ username: config.caskfs.user }) };
+  userHeaders(req) {
+    if( !req.oidc?.isAuthenticated() ) return {};
+    let username = req.oidc.user?.[config.auth.oidc.usernameClaim];
+    if( !username ) return {};
+    return { [config.caskfs.authHeader]: JSON.stringify({ username }) };
   }
 
   /**
    * @method getFileMetadata
    * @description Gets the metadata for a caskfs file (GET /api/fs/{path}?metadata=true).
+   * A failed request throws an error carrying cask's HTTP status.
    *
    * @param {String} filePath caskfs-absolute path to the file
+   * @param {Object} opts
+   * @param {Object} [opts.headers] headers to send, e.g. userHeaders()
+   *
    * @returns {Promise<Object>} the file's metadata (includes hash_value)
    */
-  async getFileMetadata(filePath) {
-    let resp = await fetch(`${config.caskfs.url}/api/fs${filePath}?metadata=true`, { headers: this.authHeaders() });
+  async getFileMetadata(filePath, opts={}) {
+    let resp = await fetch(`${config.caskfs.url}/api/fs${filePath}?metadata=true`, { headers: opts.headers || {} });
     if( !resp.ok ) {
-      throw new Error(`caskfs /api/fs failed for filePath=${filePath}: ${resp.status} ${resp.statusText}`);
+      let err = new Error(`caskfs /api/fs failed for filePath=${filePath}: ${resp.status} ${resp.statusText}`);
+      err.status = resp.status;
+      throw err;
     }
 
     return await resp.json();
@@ -44,14 +48,11 @@ class CaskClient {
 
   /**
    * @method casRelativePath
-   * @description Build the CAS-relative path for a file's content hash,
-   * mirroring caskfs's own cas.js sharding convention
-   * (hash[0:3]/hash[3:6]/hash) and dc-showcase's own
-   * services/client/lib/cask.js's identical helper. This is what the IIIF
-   * service's own direct mount of caskfs's CAS root resolves against (see
-   * services/iipimage/lighttpd.conf's FILESYSTEM_PREFIX).
+   * @description Build the CAS-relative path for a file's content hash (hash[0:3]/hash[3:6]/hash).
+   * The IIIF service's mount of caskfs's CAS root resolves against this.
    *
    * @param {String} hash CAS hash value (metadata.hash_value)
+   *
    * @returns {String}
    */
   casRelativePath(hash) {

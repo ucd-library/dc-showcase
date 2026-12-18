@@ -104,19 +104,20 @@ describe('models/app-config caskfs config', () => {
   });
 
   describe('featuredImagePath()', () => {
-    let originalGet;
-    beforeEach(() => { originalGet = esClient.get; });
-    afterEach(() => { esClient.get = originalGet; });
+    let originalSearch;
+    beforeEach(() => { originalSearch = esClient.search; });
+    afterEach(() => { esClient.search = originalSearch; });
 
     it('writes under edits/collections/<name>', async () => {
       let uri = uriUtils.toUri('/collection/haeger');
-      esClient.get = async () => ({_source: {'@graph': [{'@id': uri, goldPath: BASE + '/collections/haeger'}]}});
+      let source = {'@id': uri, '@graph': [{'@id': uri, goldPath: BASE + '/collections/haeger'}]};
+      esClient.search = async () => ({hits: {hits: [{_source: source}]}});
       let p = await model.featuredImagePath('/collection/haeger', '.jpg');
       assert.equal(p, BASE + '/edits/collections/haeger/featured-image.jpg');
     });
 
     it('rejects a collection with no goldPath', async () => {
-      esClient.get = async () => ({_source: {'@graph': []}});
+      esClient.search = async () => ({hits: {hits: []}});
       await assert.rejects(() => model.featuredImagePath('/collection/haeger', '.jpg'));
     });
   });

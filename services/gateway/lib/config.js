@@ -23,6 +23,7 @@ function envToArray(value) {
   return value.split(',').map(v => v.trim()).filter(v => v.length > 0);
 }
 const roleIgnoreList = envToArray(env.OIDC_ROLE_IGNORE_LIST);
+const goldBasePath = env.CASKFS_GOLD_BASE_PATH || '/gold/digital-dev';
 
 const config = {
 
@@ -40,6 +41,8 @@ const config = {
       baseUrl : env.OIDC_BASE_URL,
       secret : env.OIDC_CLIENT_SECRET,
       scopes : env.OIDC_SCOPES || 'roles openid profile email',
+      // matches anduin-gateway's username claim
+      usernameClaim : env.OIDC_USERNAME_CLAIM || 'preferred_username',
       roleIgnoreList : roleIgnoreList || [
         "default-roles-argonath",
         "uma_authorization",
@@ -69,13 +72,15 @@ const config = {
     // deployed alongside dams.
     url : env.CASKFS_URL || 'http://cask:3001/cask',
 
-    goldBasePath : env.CASKFS_GOLD_BASE_PATH || '/gold/digital-dev',
+    goldBasePath,
+
+    // only these cask trees are proxied
+    allowedPathPrefixes : envToArray(env.CASKFS_ALLOWED_PATH_PREFIXES) || [goldBasePath],
 
     rootDir : env.CASKFS_ROOT_DIR || '/opt/cask',
 
-    // trusted identity presented via the x-anduin-user header when calling
-    // caskfs (CASKFS_HEADER_AUTH_ENABLED=true) - see lib/cask-client.js#authHeaders()
-    user : env.CASKFS_USER || '',
+    // must match cask's CASKFS_HEADER_AUTH_HEADER
+    authHeader : env.CASKFS_AUTH_HEADER || 'x-anduin-user',
   }
 
 }
