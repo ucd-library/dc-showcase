@@ -38,12 +38,38 @@ function rejectWrite(req, res) {
 const app = express();
 const proxy = httpProxy.createProxyServer({ xfwd: true });
 
-proxy.on('error', (err, req, res) => {
+/**
+ * @function onProxyError
+ * @description Handle upstream proxy failures (e.g. client/caskfs/iiif down).
+ * Responds with a 502 so an upstream outage only affects the routes that
+ * depend on it, and never crashes or wedges the gateway.
+ *
+ * @param {Error} err proxy error
+ * @param {Object} req incoming request
+ * @param {Object} res express response, or a raw socket for ws upgrades
+ *
+ * @returns {void}
+ */
+function onProxyError(err, req, res) {
   logger.error(`Proxy error for ${req.url}: ${err.message}`);
-  res.status(500).send('Proxy error');
-});
+  if( typeof res?.status !== 'function' ) {
+    res?.destroy?.();
+    return;
+  }
+  if( res.headersSent ) {
+    res.end();
+    return;
+  }
+  res.status(502).send('Proxy error');
+}
+
+proxy.on('error', onProxyError);
 
 app.use(logReqMiddleware(logger));
+
+// gateway's own health check, used by k8s probes.  Must not depend on any
+// upstream service (client, caskfs, iiif) being up.
+app.get('/health', (req, res) => res.status(200).send('ok'));
 
 // strip all x-* headers from requests
 app.use((req, res, next) => {
@@ -88,7 +114,6 @@ app.use(async (req, res, next) => {
     logger.error(`Error fetching metadata for ${caskPath}: ${err.message}`);
     return res.status(500).send('Error finding cask file for IIIF request');
   }
-  console.log('metadata', metadata);
   let casPath = caskClient.casRelativePath(metadata.hash_value);
 
   req.url = '/'+[config.iiif.basePath, casPath, iiifQuery]
