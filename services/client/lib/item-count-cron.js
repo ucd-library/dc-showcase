@@ -98,7 +98,7 @@ class ItemCountCron {
    */
   async getCollections() {
     let result = await client.search({
-      index: collectionModel.readIndexAlias,
+      index: collectionModel.readIndex,
       size: 10000,
       _source_includes: ['@id', '@graph.@id', '@graph.itemCount'],
       query: {match_all: {}}

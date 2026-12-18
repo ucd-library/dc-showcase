@@ -169,6 +169,10 @@
       "type":  "keyword"
     },
 
+    "schemaMajor" : {
+      "type" : "integer"
+    },
+
     "clientMedia" : {
       "type" : "object",
       "enabled" : false

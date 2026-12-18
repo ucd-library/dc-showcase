@@ -1,6 +1,8 @@
 const path = require('path');
 
 let env = process.env.CLIENT_ENV || 'dev';
+const fs = require('fs');
+const currentSchemaVersion = fs.readFileSync(path.join(__dirname, 'models', 'version.txt'), 'utf8').trim();
 
 /**
  * Local, independent config - replaces @ucd-lib/fin-service-utils's config
@@ -43,7 +45,11 @@ let config = {
     log: process.env.ES_LOG_LEVEL || 'error',
     // create missing indices/aliases at app startup (lib/es-index-init.js).
     // Off in prod: replicas would race and each create an index, so prod
-    // creates them in the init Job (bin/init-es.js) and startup only verifies.
+    // creates them in the init Job (bin/init-es.js).
+    // version models/*/schema.json describe (models/version.txt)
+    currentSchemaVersion,
+    // version the site reads: <model>-<version>
+    schemaVersion: process.env.ES_SCHEMA_VERSION || currentSchemaVersion,
     initOnStartup: process.env.ES_INIT_ON_STARTUP
       ? process.env.ES_INIT_ON_STARTUP === 'true'
       : env !== 'prod',
@@ -133,6 +139,8 @@ let config = {
     url: process.env.CASK_URL || 'http://cask.argonath-prod.svc.cluster.local:3001',
     pathPrefix: process.env.CASK_PATH_PREFIX || '/cask',
     user: process.env.CASK_USER || '',
+    // cask admin, for ACL changes like visibility
+    adminUser: process.env.CASK_ADMIN_USER || '',
     // request header CaskFS's header-auth middleware reads the identity from,
     // must match CaskFS's own CASKFS_HEADER_AUTH_HEADER
     authHeader: process.env.CASK_AUTH_HEADER || 'x-anduin-user',

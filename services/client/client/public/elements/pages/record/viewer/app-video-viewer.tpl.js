@@ -123,6 +123,10 @@ return html`
             margin-top: 0.75rem;
         }
 
+        [hidden] {
+            display: none !important;
+        }
+
         .button {
             background-color: var(--color-aggie-blue-80);
             border-radius: 50%;

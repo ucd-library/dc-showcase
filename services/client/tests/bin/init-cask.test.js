@@ -55,4 +55,54 @@ describe('bin/init-cask.js', () => {
       fs.rmSync(empty, { recursive: true, force: true });
     }
   });
+
+  describe('initEsSchemas', () => {
+    let originalRead, files, registry;
+    const EsDataModel = require('../../lib/es-model.js');
+    const config = require('../../config.js');
+
+    beforeEach(() => {
+      originalRead = cask.read;
+      files = {};
+      cask.read = async (filePath) => files[filePath] ?? null;
+      let model = new EsDataModel('item');
+      model.schema = {properties: {name: {type: 'text'}}};
+      registry = {item: {model}, seo: {}};
+    });
+
+    afterEach(() => cask.read = originalRead);
+
+    it('writes each model index body under elasticsearch/<version>', async () => {
+      let version = config.elasticsearch.currentSchemaVersion;
+      let result = await initCask.initEsSchemas({ goldBasePath: '/gold/digital-test', modelsRegistry: registry });
+
+      let dest = `/gold/digital-test/elasticsearch/${version}/item.json`;
+      assert.deepEqual(result.added, [dest]);
+      assert.equal(writes[0].filePath, dest);
+      let body = JSON.parse(writes[0].body);
+      assert.equal(body.mappings._meta.version, version);
+      assert.ok(body.settings.analysis);
+    });
+
+    it('skips identical files', async () => {
+      let dest = `/gold/digital-test/elasticsearch/${config.elasticsearch.currentSchemaVersion}/item.json`;
+      files[dest] = JSON.stringify(registry.item.model.getIndexBody());
+
+      let result = await initCask.initEsSchemas({ goldBasePath: '/gold/digital-test', modelsRegistry: registry });
+
+      assert.deepEqual(result.skipped, [dest]);
+      assert.equal(writes.length, 0);
+    });
+
+    it('refuses to change a version that is already in CaskFS', async () => {
+      let dest = `/gold/digital-test/elasticsearch/${config.elasticsearch.currentSchemaVersion}/item.json`;
+      files[dest] = JSON.stringify({mappings: {}});
+
+      await assert.rejects(
+        initCask.initEsSchemas({ goldBasePath: '/gold/digital-test', modelsRegistry: registry }),
+        /bump models\/version.txt/
+      );
+      assert.equal(writes.length, 0);
+    });
+  });
 });
